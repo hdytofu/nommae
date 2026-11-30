@@ -94,11 +94,13 @@ h2 { font-family: var(--font-display); font-weight: 500; font-size: 1.05rem; mar
 .prog i { display: block; height: 100%; background: var(--faint); }
 .prog.soon i { background: var(--warn); }
 .prog.expired i { background: var(--bad); }
+.prog.thawing i { background: var(--z-thawed); }
 .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--c); flex: none; display: inline-block; }
 .pill { font-size: .74rem; padding: 2px 8px; border-radius: 999px; background: var(--surface-2); color: var(--muted); white-space: nowrap; }
 .pill.soon { background: var(--warn-soft); color: var(--warn); }
 .pill.expired { background: var(--bad-soft); color: var(--bad); }
 .pill.good { background: var(--good-soft); color: var(--good); }
+.pill.thawing { background: var(--surface-2); color: var(--z-thawed); font-weight: 500; }
 .bag { flex: none; color: var(--faint); }
 .empty { background: var(--surface); border: 1px dashed var(--line); border-radius: var(--r); padding: 24px 18px; display: flex; flex-direction: column; align-items: center; text-align: center; gap: 10px; }
 .empty p { margin: 0; max-width: 34ch; color: var(--muted); }

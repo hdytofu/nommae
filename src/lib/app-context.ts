@@ -35,6 +35,7 @@ export function toHousehold(h: any, role: "owner" | "member"): Household {
     fridgeDays: Number(h.fridge_days),
     freezerDays: Number(h.freezer_days),
     thawedHours: Number(h.thawed_hours),
+    thawingHours: h.thawing_hours != null ? Number(h.thawing_hours) : 12,
     trialEndsAt: h.trial_ends_at,
     paidUntil: h.paid_until ?? null,
     isPremium: trial > now || paid > now,

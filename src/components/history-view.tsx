@@ -4,7 +4,7 @@ import { useState } from "react";
 import { useMilk } from "@/components/milk-provider";
 import { LoadNote } from "@/components/top-bar";
 import {
-  HISTORY_DAYS, PLACES, SIDES, addDays, bagName, day, dayKey, dayName, fmtNum, sessionsOf, startOfDay, sumMl, time,
+  HISTORY_DAYS, PLACES, SIDES, addDays, bagName, day, dayKey, dayName, fmtNum, placeShort, sessionsOf, startOfDay, sumMl, time,
   type Bag, type Fmt, type PumpSession,
 } from "@/lib/milk";
 
@@ -64,10 +64,10 @@ function Chart({ days, sel, onSel, fmt, now }: { days: DayStat[]; sel: number; o
   );
 }
 
-type Ev = { type: "pump"; t: number; s: PumpSession } | { type: "used" | "discarded"; t: number; b: Bag };
+type Ev = { type: "pump"; t: number; s: PumpSession; real: Bag[] } | { type: "used" | "discarded"; t: number; b: Bag };
 
 export function HistoryView() {
-  const { bags, fmt, loaded, now, since, open, nameOf } = useMilk();
+  const { bags, household, fmt, loaded, now, since, open, nameOf } = useMilk();
   const [sel, setSel] = useState(13);
   if (!loaded || !now) return <LoadNote />;
 
@@ -84,7 +84,9 @@ export function HistoryView() {
   const selName = dayName(d.s, now);
 
   const ev: Ev[] = [];
-  for (const s of sessionsOf(bags.filter((b) => b.pumpedAt >= since && b.pumpedAt <= now + 5 * 60e3))) ev.push({ type: "pump", t: s.t, s });
+  for (const s of sessionsOf(bags.filter((b) => b.pumpedAt >= since && b.pumpedAt <= now + 5 * 60e3))) {
+    ev.push({ type: "pump", t: s.t, s, real: s.bags.filter((b) => !b.parentId) }); // รายการแบ่งป้อนไม่ใช่ถุงใหม่
+  }
   for (const b of bags) {
     if (((b.place === "used" && !b.direct) || b.place === "discarded") && b.doneAt && b.doneAt >= since) {
       ev.push({ type: b.place, t: b.doneAt, b });
@@ -123,9 +125,9 @@ export function HistoryView() {
                   <h2>{nm}{(nm === "วันนี้" || nm === "เมื่อวาน") && <span className="muted" style={{ fontSize: ".85rem" }}> {day(t)}</span>}</h2>
                   <span className="tot">ปั๊ม {fmt.amt(pumped)}{fed ? ` · ป้อน ${fmt.amt(fed)}` : ""}</span>
                 </div>
-                {list.map((e) => (e.type === "pump" ? (
+                {list.map((e) => e.type === "pump" ? (
                   <button key={"p" + e.s.key} className="ev"
-                    onClick={() => (e.s.bags.length > 1 ? open({ type: "session", key: e.s.key }) : open({ type: "bag", id: e.s.bags[0].id }))}>
+                    onClick={() => (e.real.length !== 1 ? open({ type: "session", key: e.s.key }) : open({ type: "bag", id: e.real[0].id }))}>
                     <span className="ic pump">
                       <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2.5c-.3 0-.6.2-.8.4C9.6 5 6 9.8 6 14a6 6 0 0 0 12 0c0-4.2-3.6-9-5.2-11.1-.2-.2-.5-.4-.8-.4z" /></svg>
                     </span>
@@ -134,8 +136,8 @@ export function HistoryView() {
                       <span className="meta">
                         {[
                           e.s.side ? SIDES[e.s.side] : "",
-                          e.s.bags.length > 1 ? `แบ่ง ${e.s.bags.length} ถุง` : "",
-                          `ตอนนี้: ${[...new Set(e.s.bags.map((b) => (b.direct ? "ป้อนทันที" : PLACES[b.place].short)))].join(", ")}`,
+                          e.real.length > 1 ? `แบ่ง ${e.real.length} ถุง` : "",
+                          e.real.length ? `ตอนนี้: ${[...new Set(e.real.map((b) => placeShort(b, household, now)))].join(", ")}` : "",
                           nameOf(e.s.by) ? `โดย ${nameOf(e.s.by)}` : "",
                         ].filter(Boolean).join(" · ")}
                       </span>
@@ -155,13 +157,14 @@ export function HistoryView() {
                       <span className="t">{e.type === "used" ? "ป้อนลูก" : "ทิ้ง"} {fmt.amt(e.b.ml)}</span><br />
                       <span className="meta">
                         จากถุง {bagName(e.b.pumpedAt)}
+                        {e.b.parentId ? " (แบ่งป้อน)" : ""}
                         {e.b.prevPlace ? ` · เดิมอยู่${PLACES[e.b.prevPlace].short}` : ""}
                         {e.b.note ? ` · ${e.b.note}` : ""}
                       </span>
                     </span>
                     <span className="tm">{time(e.t)}</span>
                   </button>
-                )))}
+                ))}
               </div>
             );
           })}

@@ -9,7 +9,7 @@
 1. ไปที่ https://supabase.com → **New project** (แยกจากโปรเจกต์ระบบเต้าหู้)
    - Region: **Southeast Asia (Singapore)**
    - ตั้งรหัสผ่านฐานข้อมูลแล้วเก็บไว้
-2. เมนู **SQL Editor** → New query → วางเนื้อหาไฟล์ `migrations/0001_init.sql` ทั้งไฟล์ → **Run**
+2. เมนู **SQL Editor** → New query → วางเนื้อหาไฟล์ใน `migrations/` ทีละไฟล์ตามลำดับเลข (`0001_init.sql` แล้ว `0002_partial_feed_thawing.sql`) → **Run** ทีละไฟล์
 3. เมนู **Project Settings → API** จดค่า:
    - Project URL → `NEXT_PUBLIC_SUPABASE_URL`
    - `anon` `public` key → `NEXT_PUBLIC_SUPABASE_ANON_KEY`
@@ -70,7 +70,7 @@ where id = '00000000-0000-0000-0000-000000000000';
 
 ## ทดสอบสิทธิ์ในเครื่อง (สำหรับนักพัฒนา)
 
-`tests/run.sh` รัน migration บน Postgres ธรรมดา (จำลองส่วนที่ Supabase มีให้) แล้วตรวจ 45 ข้อ เช่น
+`tests/run.sh` รัน migration ทุกไฟล์บน Postgres ธรรมดา (จำลองส่วนที่ Supabase มีให้) แล้วตรวจ 58 ข้อ เช่น
 ครอบครัวอื่นอ่าน/แก้/ลบถุงนมไม่ได้, ผู้ใช้แก้วันหมดอายุแพ็กเกจเองไม่ได้, ลบบัญชีแล้วข้อมูลหายถูกต้อง
 
 ```bash
