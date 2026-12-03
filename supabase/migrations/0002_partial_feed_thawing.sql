@@ -33,8 +33,11 @@ begin
   if not b.active then raise exception 'bag_not_active'; end if;
   if b.place = 'freezer' then raise exception 'bag_frozen'; end if;
   if p_ml is null or p_ml <= 0 or p_ml > b.ml + 0.01 then raise exception 'invalid_amount'; end if;
-  -- เริ่มป้อนได้ = ละลายเสร็จแล้ว
-  thawed := case when b.place = 'thawed' then coalesce(b.thawed_at, now()) else b.thawed_at end;
+  -- เริ่มป้อนระหว่างรอละลาย = ละลายเสร็จตอนนี้ · ถ้าครบเวลารอไปแล้ว ละลายเสร็จตั้งแต่ตอนครบเวลา (ไม่ใช่ตอนป้อน)
+  thawed := case when b.place = 'thawed' then coalesce(
+              b.thawed_at,
+              least(now(), b.thaw_start_at + (select h.thawing_hours from households h where h.id = b.household_id) * interval '1 hour'))
+            else b.thawed_at end;
 
   if p_ml >= b.ml - 0.01 then
     return query

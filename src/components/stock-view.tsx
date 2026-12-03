@@ -6,7 +6,7 @@ import { BagRow, dotStyle } from "@/components/bag-row";
 import { useMilk } from "@/components/milk-provider";
 import { LoadNote } from "@/components/top-bar";
 import {
-  ACTIVE, PLACES, avgDailyUse, bagName, byExpiry, dayName, dur, placeShort, remainText, sessionsOf, startOfDay, status, sumMl, time,
+  ACTIVE, PLACES, avgDailyUse, bagName, byExpiry, dayName, dur, expLabel, expiry, placeShort, remainText, sessionsOf, startOfDay, status, sumMl, time, whenText,
   type ActivePlace,
 } from "@/lib/milk";
 
@@ -142,6 +142,7 @@ function NextBag({ id }: { id: string }) {
   const b = byId.get(id);
   if (!b) return null;
   const st = status(b, household, now);
+  const e = expiry(b, household);
   const thaw = async () => { setBusy(true); await move(b.id, "thaw"); setBusy(false); };
   return (
     <section className="next" aria-label="ถุงที่ควรใช้ต่อไป">
@@ -151,6 +152,7 @@ function NextBag({ id }: { id: string }) {
         <div className="main">
           <div className="lbl">{bagName(b.pumpedAt)}</div>
           <div className="sub"><span className="dot" style={dotStyle(PLACES[b.place].color)} /> {placeShort(b, household, now)} · <span className={`pill ${st}`}>{remainText(b, household, now)}</span></div>
+          {e != null && <span className={`exp ${st}`}>{expLabel(st)} <b>{whenText(e, now)}</b></span>}
         </div>
         <div className="ml">{fmt.amt(b.ml)}</div>
       </div>

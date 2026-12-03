@@ -88,6 +88,11 @@ h2 { font-family: var(--font-display); font-weight: 500; font-size: 1.05rem; mar
 .bagrow .main { min-width: 0; display: flex; flex-direction: column; }
 .bagrow .lbl { font-weight: 600; }
 .bagrow .meta { font-size: .82rem; color: var(--muted); display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.exp { display: block; font-size: .82rem; color: var(--muted); margin-top: 1px; }
+.exp b { color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; }
+.exp.soon b { color: var(--warn); }
+.exp.expired b { color: var(--bad); }
+.exp.thawing b { color: var(--z-thawed); }
 .bagrow .right { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
 .bagrow .ml { font-family: var(--font-display); font-weight: 500; font-size: 1.05rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .prog { grid-column: 2 / 4; height: 3px; border-radius: 2px; background: var(--surface-2); overflow: hidden; }

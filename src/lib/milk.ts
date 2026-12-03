@@ -144,6 +144,15 @@ export function remainText(b: Bag, st: Household, now: number): string {
   const rem = e - now;
   return rem <= 0 ? `เกินมา ${dur(-rem)}` : `เหลือ ${dur(rem)}`;
 }
+// วันเวลาที่ต้องใช้ให้หมด อ่านง่ายบนหน้าหลัก: วันนี้/พรุ่งนี้ + เวลา · ไกลเกิน 7 วัน (ช่องแข็ง) แสดงแค่วันที่
+export function whenText(t: number, now: number) {
+  const today = startOfDay(now), d = startOfDay(t), hm = time(t);
+  if (d === today) return `วันนี้ ${hm}`;
+  if (d === addDays(today, 1)) return `พรุ่งนี้ ${hm}`;
+  if (t - now > 7 * D) return day(t);
+  return `${day(t)} ${hm}`;
+}
+export const expLabel = (s: Status) => (s === "expired" ? "ครบกำหนดเมื่อ" : s === "thawing" ? "ใช้ภายในราว" : "ใช้ภายใน");
 export const byExpiry = (st: Household) => (a: Bag, b: Bag) =>
   (expiry(a, st) ?? Infinity) - (expiry(b, st) ?? Infinity) || a.pumpedAt - b.pumpedAt;
 

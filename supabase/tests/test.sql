@@ -122,3 +122,14 @@ with u as (update households set thawing_hours = 10 where id = _id('h1') returni
 reset role; set role anon;
 do $$ begin perform public.feed_from_bag(public._id('fz'), 1); raise notice 'FAIL anon fed'; exception when others then raise notice 'PASS anon cannot feed (%)', sqlerrm; end $$;
 reset role;
+
+-- feeding after the thawing wait has passed: thaw-done = start + wait (not the feeding time)
+set role authenticated; select set_config('request.jwt.claim.sub', :'A', false) \gset x_
+insert into bags (household_id, session_id, pumped_at, ml, place, thaw_start_at) values (:'h1', gen_random_uuid(), now() - interval '3 days', 150, 'thawed', now() - interval '14 hours') returning id as late \gset
+select count(*) as late_rows from public.feed_from_bag(:'late', 50) \gset
+select case when abs(extract(epoch from (thawed_at - (thaw_start_at + interval '10 hours')))) < 1 then 'PASS' else 'FAIL' end || ' feeding after the wait: thawed_at = thaw start + wait (10h), not feeding time' from bags where id = :'late';
+select case when abs(extract(epoch from (b.thawed_at - p.thawed_at))) < 1 then 'PASS' else 'FAIL' end || ' feed row carries the same thaw-done time' from bags b join bags p on p.id = b.parent_id where b.parent_id = :'late';
+insert into bags (household_id, session_id, pumped_at, ml, place, thaw_start_at) values (:'h1', gen_random_uuid(), now() - interval '3 days', 150, 'thawed', now() - interval '2 hours') returning id as early \gset
+select count(*) as early_rows from public.feed_from_bag(:'early', 50) \gset
+select case when thawed_at > now() - interval '1 minute' then 'PASS' else 'FAIL' end || ' feeding during the wait: thawed_at = now' from bags where id = :'early';
+reset role;

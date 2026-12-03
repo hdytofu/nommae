@@ -168,7 +168,10 @@ export function MilkProvider({
     const nowMs = Date.now();
     const at = new Date(nowMs).toISOString();
     const patches: Record<MoveKind, Record<string, unknown>> = {
-      use: { place: "used", active: false, done_at: at, prev_place: b.place, thawed_at: b.place === "thawed" && !b.thawedAt ? at : iso(b.thawedAt) },
+      use: {
+        place: "used", active: false, done_at: at, prev_place: b.place,
+        thawed_at: b.place === "thawed" && !b.thawedAt ? iso(Math.min(nowMs, thawedTime(b, household))) : iso(b.thawedAt),
+      },
       discard: { place: "discarded", active: false, done_at: at, prev_place: b.place },
       thaw: { place: "thawed", thaw_start_at: at, thawed_at: null },
       thawwarm: { place: "thawed", thaw_start_at: at, thawed_at: at },
@@ -197,7 +200,7 @@ export function MilkProvider({
     };
     toast(msgs[kind], kind === "restore" ? undefined : () => { void editBag(id, before); });
     return true;
-  }, [byId, editBag, fmt, household.thawedHours, household.thawingHours, toast]);
+  }, [byId, editBag, fmt, household, toast]);
 
   // ป้อนลูกจากถุง (หมดถุงหรือบางส่วน) — ฐานข้อมูลทำในธุรกรรมเดียว (feed_from_bag)
   const feed = useCallback(async (id: string, ml: number) => {
