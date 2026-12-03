@@ -4,14 +4,16 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { usePathname } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import {
-  BAG_COLUMNS, D, HISTORY_DAYS, PLACES, SIDES, bagLabel, bagName, expiry, fileDate, makeFmt, rowToBag, spanText,
+  BAG_COLUMNS, D, H, HISTORY_DAYS, PLACES, SIDES, bagLabel, bagName, expiry, fileDate, makeFmt, rowToBag, spanText, thawedTime, time,
   type ActivePlace, type Bag, type Fmt, type Household, type Member,
 } from "@/lib/milk";
-import { BagSheet, PumpForm, SessionSheet } from "@/components/sheets";
+import { BagSheet, FeedSheet, PumpForm, SessionSheet } from "@/components/sheets";
 
-export type MoveKind = "use" | "discard" | "thaw" | "fridge" | "freezer" | "restore";
+export type MoveKind = "use" | "discard" | "thaw" | "thawwarm" | "thawdone" | "fridge" | "freezer" | "restore";
 export type NewBag = { pumpedAt: number; side: string | null; place: ActivePlace | "feed"; note: string };
-type Sheet = { type: "add" } | { type: "edit"; id: string } | { type: "bag"; id: string } | { type: "session"; key: string } | null;
+type Sheet =
+  | { type: "add" } | { type: "edit"; id: string } | { type: "bag"; id: string } | { type: "feed"; id: string }
+  | { type: "session"; key: string } | null;
 
 type Ctx = {
   household: Household;
@@ -29,6 +31,8 @@ type Ctx = {
   addPump: (b: NewBag, parts: number[]) => Promise<boolean>;
   editBag: (id: string, patch: Record<string, unknown>) => Promise<boolean>;
   move: (id: string, kind: MoveKind) => Promise<boolean>;
+  feed: (id: string, ml: number) => Promise<boolean>;
+  unfeed: (feedId: string) => Promise<boolean>;
   remove: (id: string) => Promise<boolean>;
   exportCsv: () => Promise<void>;
   nameOf: (userId: string | null) => string;
@@ -161,29 +165,78 @@ export function MilkProvider({
   const move = useCallback(async (id: string, kind: MoveKind) => {
     const b = byId.get(id);
     if (!b) return false;
-    const at = new Date().toISOString();
+    const nowMs = Date.now();
+    const at = new Date(nowMs).toISOString();
     const patches: Record<MoveKind, Record<string, unknown>> = {
-      use: { place: "used", active: false, done_at: at, prev_place: b.place },
+      use: {
+        place: "used", active: false, done_at: at, prev_place: b.place,
+        thawed_at: b.place === "thawed" && !b.thawedAt ? iso(Math.min(nowMs, thawedTime(b, household))) : iso(b.thawedAt),
+      },
       discard: { place: "discarded", active: false, done_at: at, prev_place: b.place },
-      thaw: { place: "thawed", thawed_at: at },
+      thaw: { place: "thawed", thaw_start_at: at, thawed_at: null },
+      thawwarm: { place: "thawed", thaw_start_at: at, thawed_at: at },
+      thawdone: { thawed_at: at },
       fridge: { place: "fridge" },
       freezer: { place: "freezer" },
       restore: { place: b.prevPlace ?? "fridge", active: true, done_at: null, prev_place: null, direct: false },
     };
-    const before = { place: b.place, active: b.active, done_at: iso(b.doneAt), prev_place: b.prevPlace, thawed_at: iso(b.thawedAt), direct: b.direct };
+    const before = {
+      place: b.place, active: b.active, done_at: iso(b.doneAt), prev_place: b.prevPlace,
+      thawed_at: iso(b.thawedAt), thaw_start_at: iso(b.thawStartAt), direct: b.direct,
+    };
     const ok = await editBag(id, patches[kind]);
     if (!ok) return false;
     const msgs: Record<MoveKind, string> = {
       use: `ป้อนลูกแล้ว ${fmt.amt(b.ml)}`,
       discard: `ทิ้งถุง ${bagName(b.pumpedAt)} แล้ว`,
-      thaw: `นำออกมาละลายแล้ว ใช้ภายใน ${spanText(household.thawedHours)}`,
+      thaw: household.thawingHours > 0
+        ? `นำออกมาละลายแล้ว · ละลายเสร็จราว ${time(nowMs + household.thawingHours * H)} แล้วใช้ภายใน ${spanText(household.thawedHours)}`
+        : `นำออกมาละลายแล้ว ใช้ภายใน ${spanText(household.thawedHours)}`,
+      thawwarm: `ละลายเสร็จแล้ว ใช้ได้ถึง ${bagName(nowMs + household.thawedHours * H)}`,
+      thawdone: `ละลายเสร็จแล้ว ใช้ได้ถึง ${bagName(nowMs + household.thawedHours * H)}`,
       fridge: "ย้ายเข้าตู้เย็นแล้ว",
       freezer: "ย้ายเข้าช่องแช่แข็งแล้ว",
       restore: "ย้อนกลับเข้าสต็อกแล้ว",
     };
     toast(msgs[kind], kind === "restore" ? undefined : () => { void editBag(id, before); });
     return true;
-  }, [byId, editBag, fmt, household.thawedHours, toast]);
+  }, [byId, editBag, fmt, household, toast]);
+
+  // ป้อนลูกจากถุง (หมดถุงหรือบางส่วน) — ฐานข้อมูลทำในธุรกรรมเดียว (feed_from_bag)
+  const feed = useCallback(async (id: string, ml: number) => {
+    const b = byId.get(id);
+    if (!b) return false;
+    const { data, error } = await sb.rpc("feed_from_bag", { p_bag: id, p_ml: ml });
+    if (error) return fail(error);
+    const rows = (data ?? []) as any[];
+    upsert(rows);
+    const feedRow = rows.find((r) => r.parent_id === id);
+    if (!feedRow) {
+      toast(`ป้อนลูก ${fmt.amt(b.ml)} · ใช้หมดถุงแล้ว`, () => {
+        void editBag(id, { place: b.place, active: true, done_at: null, prev_place: b.prevPlace, thawed_at: iso(b.thawedAt) });
+      });
+      return true;
+    }
+    toast(`ป้อนลูก ${fmt.amt(Number(feedRow.ml))} · เหลือในถุง ${fmt.amt(b.ml - Number(feedRow.ml))}`, async () => {
+      const r = await sb.rpc("undo_feed", { p_feed: feedRow.id });
+      if (r.error) { fail(r.error); return; }
+      setById((prev) => { const m = new Map(prev); m.delete(feedRow.id); return m; });
+      upsert((r.data ?? []) as any[]);
+      if (b.place === "thawed" && !b.thawedAt) void editBag(id, { thawed_at: null }); // การป้อนเคยตั้งเวลาละลายเสร็จให้ — คืนค่าเดิม
+    });
+    return true;
+  }, [sb, byId, upsert, fail, toast, fmt, editBag]);
+
+  // ยกเลิกรายการแบ่งป้อนภายหลัง: คืนนมเข้าถุงเดิม
+  const unfeed = useCallback(async (feedId: string) => {
+    const f = byId.get(feedId);
+    const { data, error } = await sb.rpc("undo_feed", { p_feed: feedId });
+    if (error) return fail(error);
+    setById((prev) => { const m = new Map(prev); m.delete(feedId); return m; });
+    upsert((data ?? []) as any[]);
+    toast(f ? `คืน ${fmt.amt(f.ml)} เข้าถุงแล้ว` : "คืนนมเข้าถุงแล้ว");
+    return true;
+  }, [sb, byId, upsert, fail, toast, fmt]);
 
   const remove = useCallback(async (id: string) => {
     const { error } = await sb.from("bags").delete().eq("id", id);
@@ -204,10 +257,11 @@ export function MilkProvider({
     }
     const d2 = (t: number | null) => (t ? bagLabel(t) : "");
     const q = (v: unknown) => `"${String(v ?? "").replace(/"/g, '""')}"`;
-    const lines = [["วันเวลาที่ปั๊ม", "ปริมาณ (oz)", "ปริมาณ (ml)", "ข้าง", "สถานะ / ที่เก็บ", "ควรใช้ภายใน", "วันเวลาที่ละลาย", "วันเวลาที่ป้อนหรือทิ้ง", "หมายเหตุ"].map(q).join(",")];
+    const lines = [["วันเวลาที่ปั๊ม", "ปริมาณ (oz)", "ปริมาณ (ml)", "ข้าง", "สถานะ / ที่เก็บ", "ควรใช้ภายใน", "นำออกมาละลายเมื่อ", "ละลายเสร็จเมื่อ", "วันเวลาที่ป้อนหรือทิ้ง", "หมายเหตุ"].map(q).join(",")];
     for (const b of all) {
       lines.push([d2(b.pumpedAt), (b.ml / 29.5735).toFixed(1), Math.round(b.ml), b.side ? SIDES[b.side] : "",
-        b.direct ? "ป้อนทันที" : PLACES[b.place].label, b.active ? d2(expiry(b, household)) : "", d2(b.thawedAt), d2(b.doneAt), b.note].map(q).join(","));
+        b.direct ? "ป้อนทันที" : b.parentId ? "ป้อนลูก (แบ่งจากถุง)" : PLACES[b.place].label, b.active ? d2(expiry(b, household)) : "",
+        d2(b.thawStartAt), d2(b.thawedAt || (b.thawStartAt ? thawedTime(b, household) : null)), d2(b.doneAt), b.note].map(q).join(","));
     }
     const blob = new Blob(["﻿" + lines.join("\r\n")], { type: "text/csv;charset=utf-8" });
     const a = document.createElement("a");
@@ -242,7 +296,7 @@ export function MilkProvider({
   const bags = useMemo(() => [...byId.values()], [byId]);
   const value: Ctx = {
     household, members, meId, fmt, bags, byId, loaded, loadError, now, since,
-    open, close, addPump, editBag, move, remove, exportCsv, nameOf, toast,
+    open, close, addPump, editBag, move, feed, unfeed, remove, exportCsv, nameOf, toast,
   };
   const showFab = pathname === "/" || pathname === "/history";
 
@@ -263,6 +317,7 @@ export function MilkProvider({
             {sheet.type === "add" && <PumpForm key="add" />}
             {sheet.type === "edit" && byId.get(sheet.id) && <PumpForm key={sheet.id} bag={byId.get(sheet.id)} />}
             {sheet.type === "bag" && byId.get(sheet.id) && <BagSheet bag={byId.get(sheet.id)!} />}
+            {sheet.type === "feed" && byId.get(sheet.id)?.active && <FeedSheet key={sheet.id} bag={byId.get(sheet.id)!} />}
             {sheet.type === "session" && <SessionSheet sessionKey={sheet.key} />}
           </div>
         </div>

@@ -30,9 +30,10 @@ export async function saveSettingsAction(_prev: FormState, formData: FormData): 
     fridge_days: num("fridgeDays", 30),
     freezer_days: num("freezerDays", 730),
     thawed_hours: num("thawedHours", 72),
+    thawing_hours: (() => { const v = Number(formData.get("thawingHours")); return Number.isFinite(v) && v >= 0 && v <= 48 ? v : null; })(),
   };
   if (Object.values(vals).some((v) => v === null)) {
-    return { error: "ระยะเวลาต้องเป็นตัวเลขมากกว่า 0 (ห้อง/ละลาย ไม่เกิน 72 ชม. · ตู้เย็นไม่เกิน 30 วัน · ช่องแข็งไม่เกิน 730 วัน)" };
+    return { error: "ระยะเวลาต้องเป็นตัวเลขมากกว่า 0 (ห้อง/ละลาย ไม่เกิน 72 ชม. · รอละลาย 0–48 ชม. · ตู้เย็นไม่เกิน 30 วัน · ช่องแข็งไม่เกิน 730 วัน)" };
   }
   const supabase = await createClient();
   const { error } = await supabase.from("households").update(vals).eq("id", household.id);

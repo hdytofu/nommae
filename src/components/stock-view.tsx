@@ -6,7 +6,7 @@ import { BagRow, dotStyle } from "@/components/bag-row";
 import { useMilk } from "@/components/milk-provider";
 import { LoadNote } from "@/components/top-bar";
 import {
-  ACTIVE, PLACES, avgDailyUse, bagName, byExpiry, dayName, dur, remainText, sessionsOf, startOfDay, status, sumMl, time,
+  ACTIVE, PLACES, avgDailyUse, bagName, byExpiry, dayName, dur, expLabel, expiry, placeShort, remainText, sessionsOf, startOfDay, status, sumMl, time, whenText,
   type ActivePlace,
 } from "@/lib/milk";
 
@@ -74,14 +74,14 @@ export function StockView() {
         <div className="sub">≈ {fmt.alt(total)} · {fresh.length} ถุง</div>
         {total > 0 && (
           <>
-            <div className="stack" role="img" aria-label={groups.map((g) => `${PLACES[g.p].short} ${fmt.amt(g.ml)}`).join(", ")}>
+            <div className="stack" role="img" aria-label={groups.map((g) => `${PLACES[g.p].group ?? PLACES[g.p].short} ${fmt.amt(g.ml)}`).join(", ")}>
               {groups.map((g) => <i key={g.p} style={{ flex: g.ml, background: PLACES[g.p].color }} />)}
             </div>
             <ul className="legend">
               {groups.map((g) => (
                 <li key={g.p}>
                   <span className="sw" style={dotStyle(PLACES[g.p].color)} />
-                  <span>{PLACES[g.p].short} <b>{fmt.amt(g.ml)}</b> <span className="muted">· {g.n} ถุง</span></span>
+                  <span>{PLACES[g.p].group ?? PLACES[g.p].short} <b>{fmt.amt(g.ml)}</b> <span className="muted">· {g.n} ถุง</span></span>
                 </li>
               ))}
             </ul>
@@ -142,7 +142,8 @@ function NextBag({ id }: { id: string }) {
   const b = byId.get(id);
   if (!b) return null;
   const st = status(b, household, now);
-  const run = async (kind: "use" | "thaw") => { setBusy(true); await move(b.id, kind); setBusy(false); };
+  const e = expiry(b, household);
+  const thaw = async () => { setBusy(true); await move(b.id, "thaw"); setBusy(false); };
   return (
     <section className="next" aria-label="ถุงที่ควรใช้ต่อไป">
       <div className="eyebrow">ถุงที่ควรใช้ต่อไป</div>
@@ -150,14 +151,15 @@ function NextBag({ id }: { id: string }) {
         <BagIcon ml={b.ml} place={b.place} scale={1.25} />
         <div className="main">
           <div className="lbl">{bagName(b.pumpedAt)}</div>
-          <div className="sub"><span className="dot" style={dotStyle(PLACES[b.place].color)} /> {PLACES[b.place].short} · <span className={`pill ${st}`}>{remainText(b, household, now)}</span></div>
+          <div className="sub"><span className="dot" style={dotStyle(PLACES[b.place].color)} /> {placeShort(b, household, now)} · <span className={`pill ${st}`}>{remainText(b, household, now)}</span></div>
+          {e != null && <span className={`exp ${st}`}>{expLabel(st)} <b>{whenText(e, now)}</b></span>}
         </div>
         <div className="ml">{fmt.amt(b.ml)}</div>
       </div>
       <div className="btns">
         {b.place === "freezer"
-          ? <button className="btn primary" disabled={busy} onClick={() => run("thaw")}>นำออกมาละลาย</button>
-          : <button className="btn primary" disabled={busy} onClick={() => run("use")}>ป้อนลูกแล้ว</button>}
+          ? <button className="btn primary" disabled={busy} onClick={thaw}>นำออกมาละลาย</button>
+          : <button className="btn primary" disabled={busy} onClick={() => open({ type: "feed", id: b.id })}>ป้อนลูก</button>}
         <button className="btn ghost" onClick={() => open({ type: "bag", id: b.id })}>ตัวเลือกอื่น</button>
       </div>
     </section>

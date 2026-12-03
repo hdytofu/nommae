@@ -5,7 +5,7 @@ import { BagIcon } from "@/components/bag-icon";
 import { BagRow, dotStyle } from "@/components/bag-row";
 import { useMilk, type MoveKind } from "@/components/milk-provider";
 import {
-  ACTIVE, PLACES, SIDES, bagLabel, bagName, expiry, remainText, spanText, status, sumMl, toLocalInput,
+  ACTIVE, H, PLACES, SIDES, bagLabel, bagName, expiry, isThawing, remainText, spanText, status, sumMl, thawedTime, time, toLocalInput,
   type ActivePlace, type Bag,
 } from "@/lib/milk";
 
@@ -20,11 +20,14 @@ function CloseButton() {
 
 // ---------------------------------------------------------------- รายละเอียดถุง
 export function BagSheet({ bag: b }: { bag: Bag }) {
-  const { household, fmt, now, move, remove, open, close, nameOf } = useMilk();
+  const { household, fmt, now, byId, move, unfeed, remove, open, close, nameOf } = useMilk();
   const [busy, setBusy] = useState(false);
   const [askDelete, setAskDelete] = useState(false);
   const st = status(b, household, now);
   const e = expiry(b, household);
+  const thawing = isThawing(b, household, now);
+  const parent = b.parentId ? byId.get(b.parentId) : undefined;
+  const canUnfeed = !!parent?.active;
   const who = nameOf(b.createdBy);
 
   const act = async (kind: MoveKind) => {
@@ -33,31 +36,37 @@ export function BagSheet({ bag: b }: { bag: Bag }) {
     setBusy(false);
     if (ok) close();
   };
-  const del = async () => {
+  const run = async (fn: () => Promise<boolean>) => {
     setBusy(true);
-    const ok = await remove(b.id);
+    const ok = await fn();
     setBusy(false);
     if (ok) close();
   };
 
   const facts: [string, React.ReactNode][] = [
-    ["ตอนนี้", <><span className="dot" style={dotStyle(PLACES[b.place].color)} />{b.direct ? "ป้อนลูกทันทีหลังปั๊ม" : PLACES[b.place].label}</>],
+    ["ตอนนี้", <><span className="dot" style={dotStyle(PLACES[b.place].color)} />
+      {b.direct ? "ป้อนลูกทันทีหลังปั๊ม" : b.parentId ? "แบ่งป้อนลูกจากถุงนี้" : thawing ? "กำลังละลายในตู้เย็น" : PLACES[b.place].label}</>],
   ];
-  if (e) facts.push(["ควรใช้ภายใน", <>{bagName(e)} <span className={`pill ${st}`}>{remainText(b, household, now)}</span></>]);
-  if (b.thawedAt) facts.push(["ละลายเมื่อ", bagName(b.thawedAt)]);
+  if (b.thawStartAt) facts.push(["นำออกมาละลาย", bagName(b.thawStartAt)]);
+  if (thawing) facts.push(["ละลายเสร็จราว", <>{bagName(thawedTime(b, household))} <span className="pill thawing">{remainText(b, household, now)}</span></>]);
+  else if (b.thawedAt) facts.push(["ละลายเสร็จ", bagName(b.thawedAt)]);
+  else if (b.thawStartAt) facts.push(["ละลายเสร็จ", `${bagName(thawedTime(b, household))} (ครบเวลารอ)`]);
+  if (e) facts.push(["ควรใช้ภายใน", <>{bagName(e)} {!thawing && <span className={`pill ${st}`}>{remainText(b, household, now)}</span>}</>]);
+  if (b.origMl) facts.push(["ปริมาณเดิม", `${fmt.amt(b.origMl)} · ป้อนไปแล้ว ${fmt.amt(b.origMl - b.ml)}`]);
   if (b.doneAt && !b.direct) facts.push([b.place === "used" ? "ป้อนเมื่อ" : "ทิ้งเมื่อ", bagName(b.doneAt)]);
   facts.push(["เขียนบนถุง", <span className="num" key="l">{bagLabel(b.pumpedAt)}</span>]);
   if (b.side) facts.push(["ข้าง", SIDES[b.side]]);
   if (b.note) facts.push(["หมายเหตุ", b.note]);
-  if (who) facts.push(["บันทึกโดย", who]);
+  if (who) facts.push([b.parentId ? "บันทึกการป้อนโดย" : "บันทึกโดย", who]);
 
   return (
     <>
       <div className="sheet-h">
         <BagIcon ml={b.ml} place={b.place} scale={1.5} />
         <div className="main">
-          <h2>ถุง {bagName(b.pumpedAt)}</h2>
-          <div className="meta">{fmt.amt(b.ml)} · ≈ {fmt.alt(b.ml)}</div>
+          {b.parentId
+            ? <><h2>ป้อนลูก {fmt.amt(b.ml)}</h2><div className="meta">แบ่งจากถุง {bagName(b.pumpedAt)}</div></>
+            : <><h2>ถุง {bagName(b.pumpedAt)}</h2><div className="meta">{fmt.amt(b.ml)} · ≈ {fmt.alt(b.ml)}</div></>}
         </div>
         <CloseButton />
       </div>
@@ -65,7 +74,13 @@ export function BagSheet({ bag: b }: { bag: Bag }) {
         {facts.map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}
       </dl>
       {st === "expired" && <div className="box bad">ถุงนี้เกินระยะเก็บแล้ว ไม่ควรนำไปป้อนลูก</div>}
-      {st !== "expired" && b.place === "thawed" && (
+      {thawing && (
+        <div className="box info">
+          กำลังละลาย จะเริ่มนับ {spanText(household.thawedHours)} เมื่อละลายเสร็จ (ราว {time(thawedTime(b, household))})
+          ถ้าละลายหมดก่อนนั้น กด “ละลายเสร็จแล้ว” · ห้ามนำกลับไปแช่แข็ง
+        </div>
+      )}
+      {!thawing && st !== "expired" && b.place === "thawed" && (
         <div className="box info">นมที่ละลายแล้วห้ามนำกลับไปแช่แข็งอีก ใช้ให้หมดภายในเวลาที่กำหนด</div>
       )}
 
@@ -74,12 +89,13 @@ export function BagSheet({ bag: b }: { bag: Bag }) {
           {st === "expired" ? (
             <button className="btn danger block" disabled={busy} onClick={() => act("discard")}>ทิ้งถุงนี้</button>
           ) : b.place === "freezer" ? (
-            <button className="btn primary block" disabled={busy} onClick={() => act("thaw")} autoFocus>นำออกมาละลาย</button>
+            <button className="btn primary block" disabled={busy} onClick={() => act("thaw")} autoFocus>นำออกมาละลายในตู้เย็น</button>
           ) : (
-            <button className="btn primary block" disabled={busy} onClick={() => act("use")} autoFocus>ป้อนลูกแล้ว</button>
+            <button className="btn primary block" disabled={busy} onClick={() => open({ type: "feed", id: b.id })} autoFocus>ป้อนลูก</button>
           )}
           <div className="btns">
-            {b.place === "freezer" && st !== "expired" && <button className="btn" disabled={busy} onClick={() => act("use")}>ป้อนลูกแล้ว</button>}
+            {b.place === "freezer" && st !== "expired" && <button className="btn" disabled={busy} onClick={() => act("thawwarm")}>ละลายเสร็จแล้ว (แช่น้ำอุ่น)</button>}
+            {thawing && <button className="btn" disabled={busy} onClick={() => act("thawdone")}>ละลายเสร็จแล้ว</button>}
             {(b.place === "room" || b.place === "cooler") && <button className="btn" disabled={busy} onClick={() => act("fridge")}>ย้ายเข้าตู้เย็น</button>}
             {(b.place === "room" || b.place === "cooler" || b.place === "fridge") && (
               <button className="btn" disabled={busy} onClick={() => act("freezer")}>ย้ายเข้าช่องแช่แข็ง</button>
@@ -88,6 +104,12 @@ export function BagSheet({ bag: b }: { bag: Bag }) {
             {st !== "expired" && <button className="btn" disabled={busy} onClick={() => act("discard")}>ทิ้ง</button>}
           </div>
         </>
+      ) : b.parentId ? (
+        canUnfeed && (
+          <button className="btn block" disabled={busy} onClick={() => run(() => unfeed(b.id))}>
+            ยกเลิกการป้อนนี้ (คืน {fmt.amt(b.ml)} เข้าถุง)
+          </button>
+        )
       ) : (
         <div className="btns">
           <button className="btn" disabled={busy} onClick={() => act("restore")}>ย้อนกลับเข้าสต็อก</button>
@@ -95,32 +117,98 @@ export function BagSheet({ bag: b }: { bag: Bag }) {
         </div>
       )}
 
-      {askDelete ? (
+      {!(b.parentId && canUnfeed) && (askDelete ? (
         <div>
           <div className="box warn">ลบรายการนี้ออกถาวร ใช้เมื่อบันทึกผิดเท่านั้น</div>
           <div className="btns" style={{ marginTop: 8 }}>
-            <button className="btn danger" disabled={busy} onClick={del}>ยืนยันลบ</button>
+            <button className="btn danger" disabled={busy} onClick={() => run(() => remove(b.id))}>ยืนยันลบ</button>
             <button className="btn" onClick={() => setAskDelete(false)}>ยกเลิก</button>
           </div>
         </div>
       ) : (
         <button className="btn ghost" style={{ color: "var(--bad)" }} onClick={() => setAskDelete(true)}>ลบรายการนี้ (บันทึกผิด)</button>
-      )}
+      ))}
     </>
+  );
+}
+
+// ---------------------------------------------------------------- ป้อนลูก (หมดถุงหรือแบ่งป้อน)
+function lastFeed() { try { return Number(localStorage.getItem("nommae.feed")) || 0; } catch { return 0; } }
+function saveFeed(ml: number) { try { localStorage.setItem("nommae.feed", String(ml)); } catch { /* โหมดส่วนตัว */ } }
+
+export function FeedSheet({ bag: b }: { bag: Bag }) {
+  const { household, fmt, feed, close } = useMilk();
+  const dec = fmt.isOz ? 1 : 0, stepV = fmt.isOz ? 0.5 : 10, tol = fmt.isOz ? 1.6 : 0.6;
+  const val = (m: number) => +fmt.toUnit(m).toFixed(dec);
+  const [openedAt] = useState(() => Date.now());
+  const [amount, setAmount] = useState(() => {
+    const last = lastFeed();
+    return String(val(last > 0 && last < b.ml - tol ? last : b.ml));
+  });
+  const [err, setErr] = useState("");
+  const [busy, setBusy] = useState(false);
+  const m = fmt.fromInput(Number(amount) || 0), left = b.ml - m;
+  const expAfter = isThawing(b, household, openedAt) ? openedAt + household.thawedHours * H : expiry(b, household);
+  const chips = (fmt.isOz ? [2, 3, 4, 5] : [60, 90, 120, 150]).filter((v) => fmt.fromInput(v) < b.ml - tol);
+  const step = (d: number) => { const nv = Math.max(0, (Number(amount) || 0) + d); setAmount(nv ? String(+nv.toFixed(dec)) : ""); };
+
+  async function submit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!m || m <= 0) return setErr("กรุณาใส่ปริมาณที่ป้อน");
+    if (m > b.ml + tol) return setErr(`ในถุงมีแค่ ${fmt.amt(b.ml)}`);
+    setErr("");
+    setBusy(true);
+    const whole = m >= b.ml - tol;
+    saveFeed(whole ? b.ml : m);
+    const ok = await feed(b.id, whole ? b.ml : m);
+    setBusy(false);
+    if (ok) close();
+  }
+
+  return (
+    <form onSubmit={submit} noValidate style={{ display: "contents" }}>
+      <div className="sheet-h">
+        <BagIcon ml={b.ml} place={b.place} scale={1.2} />
+        <div className="main"><h2>ป้อนลูก</h2><div className="meta">จากถุง {bagName(b.pumpedAt)} · ในถุงมี {fmt.amt(b.ml)}</div></div>
+        <CloseButton />
+      </div>
+      <div className="field">
+        <label htmlFor="g-amount">ป้อนครั้งนี้ · {fmt.unitThai}</label>
+        <div className="mlbox">
+          <button type="button" className="btn" onClick={() => step(-stepV)} aria-label={`ลด ${stepV} ${fmt.unitName}`}>−{stepV}</button>
+          <input className="inp" id="g-amount" type="number" inputMode="decimal" min={fmt.isOz ? 0.1 : 1} step={fmt.isOz ? 0.1 : 1}
+            value={amount} onChange={(e) => setAmount(e.target.value)} autoFocus />
+          <button type="button" className="btn" onClick={() => step(stepV)} aria-label={`เพิ่ม ${stepV} ${fmt.unitName}`}>+{stepV}</button>
+        </div>
+        <div className="opts" role="group" aria-label="ปริมาณที่ป้อนบ่อย">
+          {chips.map((v) => <button type="button" className="chip" key={v} onClick={() => setAmount(String(v))}>{v}</button>)}
+          <button type="button" className="chip" onClick={() => setAmount(String(val(b.ml)))}>ทั้งถุง {fmt.amt(b.ml)}</button>
+        </div>
+      </div>
+      <div className="labelprev">
+        {!m ? "ใส่ปริมาณที่ป้อน"
+          : left < -tol ? <>ในถุงมีแค่ <b>{fmt.amt(b.ml)}</b></>
+          : left <= tol ? "ใช้หมดถุง ถุงนี้จะออกจากสต็อก"
+          : <>เหลือในถุง <b>{fmt.amt(left)}</b> เก็บในตู้เย็นต่อ{expAfter ? <> · ใช้ได้ถึง <b>{bagName(expAfter)}</b></> : null}</>}
+      </div>
+      <p className="err" role="alert">{err}</p>
+      <button type="submit" className="btn primary block" disabled={busy}>{busy ? "กำลังบันทึก…" : "บันทึกการป้อน"}</button>
+    </form>
   );
 }
 
 // ---------------------------------------------------------------- ปั๊มครั้งเดียวที่แบ่งหลายถุง
 export function SessionSheet({ sessionKey }: { sessionKey: string }) {
   const { bags, fmt } = useMilk();
-  const list = bags.filter((b) => (b.sessionId || b.id) === sessionKey).sort((a, b) => a.ml - b.ml);
+  const all = bags.filter((b) => (b.sessionId || b.id) === sessionKey);
+  const list = all.filter((b) => !b.parentId).sort((a, b) => a.ml - b.ml);
   if (!list.length) return null;
   return (
     <>
       <div className="sheet-h">
         <div className="main">
           <h2>ปั๊มเมื่อ {bagName(list[0].pumpedAt)}</h2>
-          <div className="meta">รวม {fmt.amt(sumMl(list))} · แบ่ง {list.length} ถุง</div>
+          <div className="meta">รวม {fmt.amt(sumMl(all))} · แบ่ง {list.length} ถุง</div>
         </div>
         <CloseButton />
       </div>
@@ -191,7 +279,7 @@ export function PumpForm({ bag }: { bag?: Bag }) {
       const patch: Record<string, unknown> = { pumped_at: new Date(t).toISOString(), ml: m, side: side || null, note: note.trim() };
       if (bag.active && place !== bag.place && ACTIVE.includes(place as ActivePlace)) {
         patch.place = place;
-        if (place === "thawed" && !bag.thawedAt) patch.thawed_at = new Date().toISOString();
+        if (place === "thawed" && !bag.thawedAt && !bag.thawStartAt) patch.thaw_start_at = new Date().toISOString();
       }
       ok = await editBag(bag.id, patch);
       if (ok) toast("แก้ไขแล้ว");
@@ -213,7 +301,7 @@ export function PumpForm({ bag }: { bag?: Bag }) {
       </div>
 
       <div className="field">
-        <label htmlFor="f-amount">{edit ? "ปริมาณในถุง" : "ปริมาณที่ปั๊มได้ (รวม)"} · {fmt.unitThai}</label>
+        <label htmlFor="f-amount">{edit ? (bag.origMl ? "ปริมาณในถุงตอนนี้" : "ปริมาณในถุง") : "ปริมาณที่ปั๊มได้ (รวม)"} · {fmt.unitThai}</label>
         <div className="mlbox">
           <button type="button" className="btn" onClick={() => step(-stepV)} aria-label={`ลด ${stepV} ${fmt.unitName}`}>−{stepV}</button>
           <input className="inp" id="f-amount" type="number" inputMode="decimal" min={fmt.isOz ? 0.1 : 1} max={fmt.isOz ? 70 : 2000}

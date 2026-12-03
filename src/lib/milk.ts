@@ -20,7 +20,10 @@ export type Bag = {
   place: Place;
   active: boolean;
   direct: boolean;
-  thawedAt: number | null;
+  thawedAt: number | null;     // ละลายเสร็จจริง (กดยืนยัน หรือเริ่มป้อน)
+  thawStartAt: number | null;  // นำออกจากช่องแข็งมาละลายในตู้เย็น
+  parentId: string | null;     // แถวนี้คือรายการแบ่งป้อนจากถุง parentId
+  origMl: number | null;       // ปริมาณก่อนแบ่งป้อนครั้งแรก
   doneAt: number | null;
   prevPlace: ActivePlace | null;
   note: string;
@@ -37,6 +40,7 @@ export type Household = {
   fridgeDays: number;
   freezerDays: number;
   thawedHours: number;
+  thawingHours: number;
   trialEndsAt: string;
   paidUntil: string | null;
   isPremium: boolean;
@@ -45,12 +49,12 @@ export type Household = {
 
 export type Member = { id: string; name: string; picture: string | null; role: "owner" | "member" };
 
-export const PLACES: Record<Place, { label: string; short: string; color: string }> = {
+export const PLACES: Record<Place, { label: string; short: string; color: string; group?: string }> = {
   fridge: { label: "ตู้เย็นช่องธรรมดา", short: "ตู้เย็น", color: "var(--z-fridge)" },
   freezer: { label: "ช่องแช่แข็ง", short: "ช่องแข็ง", color: "var(--z-freezer)" },
   room: { label: "อุณหภูมิห้อง", short: "อุณหภูมิห้อง", color: "var(--z-room)" },
   cooler: { label: "กระติกน้ำแข็ง / ไอซ์แพ็ก", short: "กระติก", color: "var(--z-cooler)" },
-  thawed: { label: "ละลายแล้ว (ในตู้เย็น)", short: "ละลายแล้ว", color: "var(--z-thawed)" },
+  thawed: { label: "นำออกมาละลาย (ในตู้เย็น)", short: "ละลายแล้ว", group: "นำออกมาละลาย", color: "var(--z-thawed)" },
   used: { label: "ป้อนลูกแล้ว", short: "ป้อนแล้ว", color: "var(--z-done)" },
   discarded: { label: "ทิ้งแล้ว", short: "ทิ้งแล้ว", color: "var(--z-done)" },
 };
@@ -63,7 +67,7 @@ export const FREEZER_PRESETS = [
 ];
 
 export const BAG_COLUMNS =
-  "id, session_id, pumped_at, ml, side, place, active, direct, thawed_at, done_at, prev_place, note, created_by, updated_at";
+  "id, session_id, pumped_at, ml, side, place, active, direct, thawed_at, thaw_start_at, parent_id, orig_ml, done_at, prev_place, note, created_by, updated_at";
 
 const ts = (v: unknown) => (v ? Date.parse(String(v)) : null);
 export function rowToBag(r: any): Bag {
@@ -77,6 +81,9 @@ export function rowToBag(r: any): Bag {
     active: r.active === true,
     direct: r.direct === true,
     thawedAt: ts(r.thawed_at),
+    thawStartAt: ts(r.thaw_start_at),
+    parentId: r.parent_id ?? null,
+    origMl: r.orig_ml != null ? Number(r.orig_ml) : null,
     doneAt: ts(r.done_at),
     prevPlace: ACTIVE.includes(r.prev_place) ? r.prev_place : null,
     note: r.note ?? "",
@@ -96,15 +103,35 @@ export function spanMs(place: Place, st: Household): number | null {
   }
   return null;
 }
-export const startOf = (b: Bag) => (b.place === "thawed" ? b.thawedAt || b.pumpedAt : b.pumpedAt);
+// นมที่นำออกมาละลายในตู้เย็น: รอให้ละลายหมดก่อน (thawingHours) แล้วจึงเริ่มนับเวลาใช้ (thawedHours)
+// ถุงเก่าที่มีแต่ thawedAt (ก่อนมีระบบรอละลาย) นับเวลาใช้จาก thawedAt เหมือนเดิม
+export function thawedTime(b: Bag, st: Household): number {
+  if (b.thawedAt) return b.thawedAt;
+  if (b.thawStartAt) return b.thawStartAt + st.thawingHours * H;
+  return b.pumpedAt;
+}
+export const isThawing = (b: Bag, st: Household, now: number) =>
+  b.place === "thawed" && !b.thawedAt && !!b.thawStartAt && now < thawedTime(b, st);
+export const placeShort = (b: Bag, st: Household, now: number) =>
+  b.direct ? "ป้อนทันที" : b.parentId ? "แบ่งป้อน" : isThawing(b, st, now) ? "กำลังละลาย" : PLACES[b.place].short;
+export const startOf = (b: Bag, st: Household) => (b.place === "thawed" ? thawedTime(b, st) : b.pumpedAt);
 export function expiry(b: Bag, st: Household): number | null {
   const s = spanMs(b.place, st);
-  return s == null ? null : startOf(b) + s;
+  return s == null ? null : startOf(b, st) + s;
 }
-export type Status = "ok" | "soon" | "expired" | "done";
+// แถบความคืบหน้า: ระหว่างรอละลาย = ช่วงละลาย, หลังจากนั้น = ช่วงที่ใช้ได้
+export function progress(b: Bag, st: Household, now: number): number {
+  if (isThawing(b, st, now)) {
+    return Math.min(100, Math.max(2, ((now - (b.thawStartAt as number)) / Math.max(1, thawedTime(b, st) - (b.thawStartAt as number))) * 100));
+  }
+  const e = expiry(b, st), s = startOf(b, st);
+  return e ? Math.min(100, Math.max(2, ((now - s) / (e - s)) * 100)) : 100;
+}
+export type Status = "ok" | "soon" | "expired" | "done" | "thawing";
 export function status(b: Bag, st: Household, now: number): Status {
   const e = expiry(b, st);
   if (e == null) return "done";
+  if (isThawing(b, st, now)) return "thawing";
   const rem = e - now;
   if (rem <= 0) return "expired";
   if (rem < (spanMs(b.place, st) ?? 0) * 0.25) return "soon";
@@ -113,9 +140,19 @@ export function status(b: Bag, st: Household, now: number): Status {
 export function remainText(b: Bag, st: Household, now: number): string {
   const e = expiry(b, st);
   if (e == null) return "";
+  if (isThawing(b, st, now)) return `รอละลาย อีก ${dur(thawedTime(b, st) - now)}`;
   const rem = e - now;
   return rem <= 0 ? `เกินมา ${dur(-rem)}` : `เหลือ ${dur(rem)}`;
 }
+// วันเวลาที่ต้องใช้ให้หมด อ่านง่ายบนหน้าหลัก: วันนี้/พรุ่งนี้ + เวลา · ไกลเกิน 7 วัน (ช่องแข็ง) แสดงแค่วันที่
+export function whenText(t: number, now: number) {
+  const today = startOfDay(now), d = startOfDay(t), hm = time(t);
+  if (d === today) return `วันนี้ ${hm}`;
+  if (d === addDays(today, 1)) return `พรุ่งนี้ ${hm}`;
+  if (t - now > 7 * D) return day(t);
+  return `${day(t)} ${hm}`;
+}
+export const expLabel = (s: Status) => (s === "expired" ? "ครบกำหนดเมื่อ" : s === "thawing" ? "ใช้ภายในราว" : "ใช้ภายใน");
 export const byExpiry = (st: Household) => (a: Bag, b: Bag) =>
   (expiry(a, st) ?? Infinity) - (expiry(b, st) ?? Infinity) || a.pumpedAt - b.pumpedAt;
 
@@ -193,10 +230,14 @@ export const fileDate = (t: number) => { const d = new Date(t); return `${d.getF
 export type PumpSession = { key: string; t: number; ml: number; bags: Bag[]; side: Side | null; by: string | null };
 export function sessionsOf(bags: Bag[]): PumpSession[] {
   const m = new Map<string, PumpSession>();
+  const hasRealBag = new Set<string>();
   for (const b of bags) {
     const k = b.sessionId || b.id;
-    const s = m.get(k) ?? { key: k, t: b.pumpedAt, ml: 0, bags: [], side: b.side, by: b.createdBy };
+    const s = m.get(k) ?? { key: k, t: b.pumpedAt, ml: 0, bags: [], side: null, by: null };
     s.ml += b.ml; s.bags.push(b); s.t = Math.min(s.t, b.pumpedAt);
+    // ผู้บันทึก/ข้างที่ปั๊มเอาจากถุงจริง ไม่ใช่รายการแบ่งป้อน (ซึ่งบันทึกโดยคนที่ป้อน)
+    if (!b.parentId && !hasRealBag.has(k)) { hasRealBag.add(k); s.by = b.createdBy; s.side = b.side; }
+    else if (!hasRealBag.has(k) && s.by === null) { s.by = b.createdBy; s.side = b.side; }
     m.set(k, s);
   }
   return [...m.values()].sort((a, b) => b.t - a.t);

@@ -92,3 +92,44 @@ insert into household_members values (:'h1', :'B', 'member', now());
 set role authenticated; select set_config('request.jwt.claim.sub', :'B', false) \gset x_
 with u as (update bags set created_by = :'B' where id = _id('bag1') returning created_by) select case when created_by = :'A' then 'PASS' else 'FAIL' end || ' cannot reassign author of a bag' from u;
 reset role;
+
+-- ===== 0002: partial feeding + thawing wait
+set role authenticated; select set_config('request.jwt.claim.sub', :'A', false) \gset x_
+select case when thawing_hours = 12 then 'PASS' else 'FAIL' end || ' households get a 12h thawing wait by default' from households where id = :'h1';
+insert into bags (household_id, session_id, pumped_at, ml, place, thaw_start_at) values (:'h1', gen_random_uuid(), now() - interval '5 days', 147.87, 'thawed', now()) returning id as tb \gset
+select count(*) as fed_rows from public.feed_from_bag(:'tb', 88.72) \gset
+select case when :fed_rows = 2 then 'PASS' else 'FAIL' end || ' partial feed returns feed row + bag';
+select case when ml = 59.15 and orig_ml = 147.87 and active and thawed_at is not null then 'PASS' else 'FAIL' end || ' partial feed: bag keeps 59.15 ml, remembers 147.87, marked thawed' from bags where id = :'tb';
+select id as feed1 from bags where parent_id = :'tb' \gset
+select case when ml = 88.72 and place = 'used' and not active and created_by = auth.uid() then 'PASS' else 'FAIL' end || ' feed row: 88.72 ml used, recorded by feeder' from bags where id = :'feed1';
+-- another family cannot touch it
+select set_config('request.jwt.claim.sub', :'C', false) \gset x_
+reset role; insert into _ids values ('tb', :'tb'), ('feed1', :'feed1'); set role authenticated;
+do $$ begin perform public.feed_from_bag(public._id('tb'), 10); raise notice 'FAIL other family fed'; exception when others then raise notice 'PASS other family cannot feed from the bag (%)', sqlerrm; end $$;
+do $$ begin perform public.undo_feed(public._id('feed1')); raise notice 'FAIL other family undid'; exception when others then raise notice 'PASS other family cannot undo a feed (%)', sqlerrm; end $$;
+-- B (member of family 1) undoes it
+select set_config('request.jwt.claim.sub', :'B', false) \gset x_
+select count(*) as undo_rows from public.undo_feed(:'feed1') \gset
+select case when ml = 147.87 and orig_ml is null and not exists (select 1 from bags where id = :'feed1') then 'PASS' else 'FAIL' end || ' undo_feed returns milk to the bag and removes the feed row' from bags where id = :'tb';
+do $$ begin perform public.feed_from_bag(public._id('tb'), 500); raise notice 'FAIL overfeed accepted'; exception when others then raise notice 'PASS cannot feed more than the bag holds (%)', sqlerrm; end $$;
+select count(*) as whole_rows from public.feed_from_bag(:'tb', 147.87) \gset
+select case when :whole_rows = 1 and place = 'used' and not active and prev_place = 'thawed' then 'PASS' else 'FAIL' end || ' feeding the whole bag uses it up' from bags where id = :'tb';
+insert into bags (household_id, session_id, pumped_at, ml, place) values (:'h1', gen_random_uuid(), now(), 100, 'freezer') returning id as fz \gset
+reset role; insert into _ids values ('fz', :'fz'); set role authenticated;
+do $$ begin perform public.feed_from_bag(public._id('fz'), 50); raise notice 'FAIL fed frozen milk'; exception when others then raise notice 'PASS frozen bag must be thawed first (%)', sqlerrm; end $$;
+do $$ begin update households set thawing_hours = 99 where id = public._id('h1'); raise notice 'FAIL thawing_hours 99 accepted'; exception when others then raise notice 'PASS thawing_hours limited to 0-48 (%)', sqlerrm; end $$;
+with u as (update households set thawing_hours = 10 where id = _id('h1') returning 1) select case when count(*) = 1 then 'PASS' else 'FAIL' end || ' members can change the thawing wait' from u;
+reset role; set role anon;
+do $$ begin perform public.feed_from_bag(public._id('fz'), 1); raise notice 'FAIL anon fed'; exception when others then raise notice 'PASS anon cannot feed (%)', sqlerrm; end $$;
+reset role;
+
+-- feeding after the thawing wait has passed: thaw-done = start + wait (not the feeding time)
+set role authenticated; select set_config('request.jwt.claim.sub', :'A', false) \gset x_
+insert into bags (household_id, session_id, pumped_at, ml, place, thaw_start_at) values (:'h1', gen_random_uuid(), now() - interval '3 days', 150, 'thawed', now() - interval '14 hours') returning id as late \gset
+select count(*) as late_rows from public.feed_from_bag(:'late', 50) \gset
+select case when abs(extract(epoch from (thawed_at - (thaw_start_at + interval '10 hours')))) < 1 then 'PASS' else 'FAIL' end || ' feeding after the wait: thawed_at = thaw start + wait (10h), not feeding time' from bags where id = :'late';
+select case when abs(extract(epoch from (b.thawed_at - p.thawed_at))) < 1 then 'PASS' else 'FAIL' end || ' feed row carries the same thaw-done time' from bags b join bags p on p.id = b.parent_id where b.parent_id = :'late';
+insert into bags (household_id, session_id, pumped_at, ml, place, thaw_start_at) values (:'h1', gen_random_uuid(), now() - interval '3 days', 150, 'thawed', now() - interval '2 hours') returning id as early \gset
+select count(*) as early_rows from public.feed_from_bag(:'early', 50) \gset
+select case when thawed_at > now() - interval '1 minute' then 'PASS' else 'FAIL' end || ' feeding during the wait: thawed_at = now' from bags where id = :'early';
+reset role;
